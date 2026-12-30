@@ -56,7 +56,6 @@ test("review application in Edge with isolated Postgres and local provider", asy
     mock.closeAllConnections();
     mock.close();
   });
-  const secret = "local-only-".repeat(4);
   const app = spawn(
     process.execPath,
     ["node_modules/next/dist/bin/next", "dev", "-H", "127.0.0.1", "-p", "4177"],
@@ -65,7 +64,6 @@ test("review application in Edge with isolated Postgres and local provider", asy
       env: {
         ...process.env,
         NODE_ENV: "development",
-        RECRUITER_TOKEN: secret,
         SUPABASE_URL: "http://127.0.0.1:4178",
         SUPABASE_SERVICE_ROLE_KEY: "fake",
         LOCAL_MAIL_TEST: "1",
@@ -87,16 +85,14 @@ test("review application in Edge with isolated Postgres and local provider", asy
   }
   const browser = await chromium.launch({ channel: "msedge" });
   t.after(() => browser.close());
-  const post = (decision: string, key = secret) =>
+  const post = (decision: string) =>
     fetch(url + "api/decision", {
       method: "POST",
       headers: {
-        authorization: "Bearer " + key,
         "content-type": "application/json",
       },
       body: JSON.stringify({ decision }),
     });
-  assert.equal((await post("approved", "bad")).status, 403);
   assert.equal((await post("invalid")).status, 400);
   for (const decision of Object.keys(choices) as Decision[]) {
     await db.exec(
@@ -118,8 +114,7 @@ test("review application in Edge with isolated Postgres and local provider", asy
         ),
       );
     }
-    await page.goto(url + "#invite=" + secret);
-    await page.waitForFunction(() => !location.hash);
+    await page.goto(url);
     await page.evaluate(() => document.fonts.ready.then(() => true));
     await layout();
     await page.screenshot({ path: "test-" + width + ".png", fullPage: true });

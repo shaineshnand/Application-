@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { MailOpen, Heart } from "lucide-react";
 import { choices, results, partner, type Decision } from "./content";
 type Props = {
-  token: string;
   decision: Decision | null;
   save: (v: Decision) => void;
   notice: string;
@@ -20,19 +19,13 @@ function Celebration() {
             color: ["#8d2843", "#c09659", "#db9192"][i % 3],
           }}
         >
-          {i % 4 ? "▪" : "♥"}
+          {i % 4 ? "\u25aa" : "\u2665"}
         </i>
       ))}
     </div>
   );
 }
-export default function Review({
-  token,
-  decision,
-  save,
-  notice,
-  setNotice,
-}: Props) {
+export default function Review({ decision, save, notice, setNotice }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [choice, select] = useState<Decision>("approved"),
     [busy, lock] = useState(false);
@@ -43,7 +36,6 @@ export default function Review({
       const response = await fetch("/api/decision", {
         method: "POST",
         headers: {
-          Authorization: "Bearer " + token,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ decision: choice }),
@@ -91,7 +83,7 @@ export default function Review({
             <button
               className="option"
               key={k}
-              disabled={!token || busy}
+              disabled={busy}
               onClick={() => {
                 select(k);
                 dialog.current?.showModal();
@@ -100,7 +92,6 @@ export default function Review({
               {choices[k]}
             </button>
           ))}
-          {!token && <p>Open the private recruiter link to respond.</p>}
           <dialog
             ref={dialog}
             onCancel={(e) => {

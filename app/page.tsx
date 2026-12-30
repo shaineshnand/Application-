@@ -82,25 +82,16 @@ function Letter() {
 export default function Home() {
   const [page, setPage] = useState(0),
     [decision, save] = useState<Decision | null>(null);
-  const [token, setToken] = useState(""),
-    [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState("");
   const main = useRef<HTMLElement>(null);
   useEffect(() => {
-    const key = new URLSearchParams(location.hash.slice(1)).get("invite");
-    if (key) {
-      sessionStorage.setItem("invite", key);
-      history.replaceState(null, "", location.pathname);
-    }
-    const value = key || sessionStorage.getItem("invite") || "";
-    setToken(value);
-    if (value)
-      fetch("/api/decision", { headers: { Authorization: "Bearer " + value } })
-        .then((r) => r.json())
-        .then((data) => {
-          if (data.decision) save(data.decision);
-          if (data.error) setNotice(data.error);
-        })
-        .catch(() => setNotice("Unable to check the saved decision."));
+    fetch("/api/decision")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.decision) save(data.decision);
+        if (data.error) setNotice(data.error);
+      })
+      .catch(() => setNotice("Unable to check the saved decision."));
   }, []);
   function go(n: number) {
     setPage(n);
@@ -178,7 +169,7 @@ export default function Home() {
           ) : page === 2 ? (
             <Letter />
           ) : (
-            <Review {...{ token, decision, save, notice, setNotice }} />
+            <Review {...{ decision, save, notice, setNotice }} />
           )}
           {page > 0 && (
             <div className="actions">

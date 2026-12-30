@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import { choices, type Decision } from "../../content";
 const reply = (body: object, status = 200) =>
   Response.json(body, {
@@ -6,19 +5,9 @@ const reply = (body: object, status = 200) =>
     headers: { "Cache-Control": "private, no-store" },
   });
 const error = (error: string, status: number) => reply({ error }, status);
-function authorize(req: Request) {
-  const key = process.env.RECRUITER_TOKEN;
-  if (
-    !key ||
-    key.length < 32 ||
-    !process.env.SUPABASE_URL ||
-    !process.env.SUPABASE_SERVICE_ROLE_KEY
-  )
-    return error("Decision storage isn’t configured yet.", 503);
-  const given = Buffer.from(req.headers.get("authorization") || ""),
-    expected = Buffer.from("Bearer " + key);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected))
-    return error("Open your private recruiter link to review a decision.", 403);
+function storageError() {
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY)
+    return error("Decision storage is not configured yet.", 503);
 }
 async function db(path: string, method = "GET", body?: object) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -38,9 +27,9 @@ async function db(path: string, method = "GET", body?: object) {
   if (!res.ok) throw Error("Database request failed");
   return method === "PATCH" ? null : res.json();
 }
-export async function GET(req: Request) {
-  const denied = authorize(req);
-  if (denied) return denied;
+export async function GET() {
+  const unavailable = storageError();
+  if (unavailable) return unavailable;
   try {
     const rows = await db("decisions?reference=eq.001&select=decision");
     return reply({ decision: rows[0]?.decision ?? null });
@@ -79,8 +68,8 @@ async function notify(decision: Decision, timestamp: string) {
   await db("decisions?reference=eq.001", "PATCH", { provider_id: id });
 }
 export async function POST(req: Request) {
-  const denied = authorize(req);
-  if (denied) return denied;
+  const unavailable = storageError();
+  if (unavailable) return unavailable;
   if (
     !req.headers.get("content-type")?.startsWith("application/json") ||
     Number(req.headers.get("content-length")) > 256
