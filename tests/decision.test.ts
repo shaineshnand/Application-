@@ -1,23 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PGlite } from "@electric-sql/pglite";
-import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { chromium } from "playwright";
 import { choices, results, type Decision } from "../app/content";
 
-test("review application in Edge with isolated Postgres and local provider", async (t) => {
-  const db = new PGlite();
-  t.after(() => db.close());
-  await db.exec(
-    "create role anon; create role authenticated; create role service_role bypassrls;" +
-      readFileSync("supabase/migrations/001_decisions.sql", "utf8").replace(
-        /^\uFEFF/,
-        "",
-      ) +
-      "set role service_role;",
-  );
+test("review application in Edge with a local email provider", async (t) => {
   const messages: string[] = [];
   let fail = false;
   const mock = createServer(async (req, res) => {
@@ -25,25 +13,15 @@ test("review application in Edge with isolated Postgres and local provider", asy
       let body = "";
       for await (const chunk of req) body += chunk;
       const payload = JSON.parse(body || "{}");
-      let result: unknown;
-      if (req.url === "/emails") {
-        messages.push(payload.text);
-        if (fail) res.statusCode = 503;
-        result = { id: "test-id" };
-      } else if (req.url === "/rest/v1/rpc/submit_decision") {
-        result = (
-          await db.query<{ saved: object }>(
-            "select submit_decision($1) as saved",
-            [payload.choice],
-          )
-        ).rows[0].saved;
-      } else if (req.method === "PATCH") {
-        await db.query("update decisions set provider_id=$1", [
-          payload.provider_id,
-        ]);
-        result = {};
-      } else result = (await db.query("select decision from decisions")).rows;
-      res.end(JSON.stringify(result));
+      assert.equal(req.url, "/emails");
+      assert.equal(req.headers["idempotency-key"], "heart-application-001");
+      assert.deepEqual(payload.to, ["a@example.com"]);
+      if (fail) {
+        res.writeHead(503).end();
+        return;
+      }
+      messages.push(payload.text);
+      res.end(JSON.stringify({ id: "test-id" }));
     } catch (err) {
       console.error(err);
       res.writeHead(500).end();
@@ -64,8 +42,6 @@ test("review application in Edge with isolated Postgres and local provider", asy
       env: {
         ...process.env,
         NODE_ENV: "development",
-        SUPABASE_URL: "http://127.0.0.1:4178",
-        SUPABASE_SERVICE_ROLE_KEY: "fake",
         LOCAL_MAIL_TEST: "1",
         NOTIFY_EMAIL: "a@example.com",
         EMAIL_FROM: "b@example.com",
@@ -95,9 +71,6 @@ test("review application in Edge with isolated Postgres and local provider", asy
     });
   assert.equal((await post("invalid")).status, 400);
   for (const decision of Object.keys(choices) as Decision[]) {
-    await db.exec(
-      "reset role; truncate decisions, decision_limit; set role service_role",
-    );
     fail = decision === "time";
     const count = messages.length;
     const width = { approved: 390, interview: 1366, time: 320 }[decision];
@@ -131,33 +104,24 @@ test("review application in Edge with isolated Postgres and local provider", asy
     assert.equal(messages.length, count);
     await click(choices[decision]);
     await click("Confirm decision");
+    if (fail) {
+      await page.getByText(/Email could not be confirmed/).waitFor();
+      assert.equal(messages.length, count);
+      fail = false;
+      await click(choices[decision]);
+      await click("Confirm decision");
+    }
     await page.getByText(results[decision][1]).waitFor();
     await layout();
-    if (fail) await page.getByText(/couldn’t be confirmed/).waitFor();
     assert.equal(messages.length, count + 1);
     assert.ok(
       messages[count].includes(choices[decision]) &&
         messages[count].includes("001") &&
         messages[count].match(/\d{4}-\d\d-/),
     );
-    assert.equal(
-      (
-        await db.query<{ provider_id: string }>(
-          "select provider_id from decisions",
-        )
-      ).rows[0].provider_id,
-      fail ? null : "test-id",
-    );
-    const duplicate = await post(decision === "approved" ? "time" : "approved");
-    assert.equal(duplicate.status, 409);
-    assert.equal((await duplicate.json()).decision, decision);
     await page.reload();
     await click("Decision");
     await page.getByText(results[decision][1]).waitFor();
-    for (let i = 0; i < 4; i++)
-      assert.equal((await post(decision)).status, 409);
-    assert.equal((await post(decision)).status, 429);
-    assert.equal(messages.length, count + 1);
     await page.close();
     console.log(decision, width, "passed");
   }

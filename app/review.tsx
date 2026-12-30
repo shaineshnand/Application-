@@ -41,18 +41,22 @@ export default function Review({ decision, save, notice, setNotice }: Props) {
         body: JSON.stringify({ decision: choice }),
       });
       const data = await response.json();
-      if (data.decision) {
-        save(data.decision);
+      if (response.ok && data.accepted && data.decision === choice) {
+        save(choice);
+        setNotice("");
+        try {
+          localStorage.setItem("application-001", choice);
+        } catch {
+          /* Mail was accepted even if browser storage is unavailable. */
+        }
+      } else
         setNotice(
-          data.existing
-            ? "A decision was already recorded. It hasn’t been changed."
-            : data.accepted
-              ? ""
-              : "Your decision is saved. Email notification couldn’t be confirmed.",
+          data.error || "Email could not be confirmed. Please try again.",
         );
-      } else setNotice(data.error);
     } catch {
-      setNotice("Connection interrupted. Reload to check your decision.");
+      setNotice(
+        "Connection interrupted. Please check with Shainesh before retrying.",
+      );
     } finally {
       lock(false);
       dialog.current?.close();
@@ -101,12 +105,11 @@ export default function Review({ decision, save, notice, setNotice }: Props) {
             <h2>Confirm your decision?</h2>
             <strong>{choices[choice]}</strong>
             <p>
-              This will be the final response for application 001, including a
-              request for more time. Shainesh will be notified by email if
-              delivery succeeds.
+              This will email your response for application 001 to Shainesh. You
+              cannot edit the email after sending.
             </p>
             <button className="primary" disabled={busy} onClick={submit}>
-              {busy ? "Saving…" : "Confirm decision"}
+              {busy ? "Sending..." : "Confirm decision"}
             </button>
             <button disabled={busy} onClick={() => dialog.current?.close()}>
               Cancel

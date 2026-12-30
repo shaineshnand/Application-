@@ -1,58 +1,27 @@
 # My Application to Your Heart
 
-Application 001 is public. Anyone with the URL can view the result or submit the first and only decision. Share carefully.
+Application 001 uses email only. No Supabase setup is needed. The previous SQL migration is unused.
 
-## Local setup
+## Send decisions to your inbox
 
-Use Node.js 22.24 or compatible newer LTS and npm. From the project root in PowerShell run
+1. Create a [Resend sending key](https://resend.com/api-keys). For production, verify a [sending domain](https://resend.com/domains) and choose a sender on it. For testing only, onboarding@resend.dev can send to the email associated with your Resend account.
+2. In Vercel open the project, then Settings > Environment Variables. Add these three values for Production.
 
-```powershell
-npm.cmd ci
-Copy-Item .env.example .env.local
-```
-
-Fill .env.local using the table. Run npm.cmd run dev and open http://localhost:3000. Use a separate test project for live trials. A confirmed response consumes the single application even in local development.
-
-| Variable | Value |
+| Name | Value |
 | --- | --- |
-| SUPABASE_URL | Project URL such as https://your-project.supabase.co without trailing slash |
-| SUPABASE_SERVICE_ROLE_KEY | Server secret key beginning sb_secret_ or legacy service_role JWT |
 | RESEND_API_KEY | Resend sending key |
-| EMAIL_FROM | Sender on verified domain, e.g. applications@yourdomain.com |
-| NOTIFY_EMAIL | Shainesh’s receiving address |
-| NEXT_PUBLIC_PARTNER_NAME | Greeting e.g. My love |
-| NEXT_PUBLIC_PORTRAIT | /portrait.svg or /shainesh.jpg after adding public/shainesh.jpg |
+| EMAIL_FROM | Address on your verified sending domain |
+| NOTIFY_EMAIL | Your receiving email address |
 
-Only the two NEXT_PUBLIC fields are build-time public settings. Never prefix server credentials with NEXT_PUBLIC. Keep .env.local out of Git. Edit app/content.ts for the CV, stories, letter, skills and outcomes. Leave stories empty to omit personal events. Use a centered vertical photo with space above the head for the arch. Remove private photo metadata before publishing.
+3. Redeploy the latest main commit after saving. Keep these variables server-side. Never add NEXT_PUBLIC to them or commit .env.local.
+4. Share the production URL privately. Anyone with the link can submit. To inspect the confirmation dialog without sending mail, choose Cancel. Check Resend logs for delivery.
 
-## Supabase and Resend
+The server validates the decision and emails the choice, reference and UTC timestamp. A provider message ID confirms acceptance. The same browser remembers an accepted decision in local storage. The endpoint permits six valid requests per minute per running server instance. Resend uses one [idempotency key](https://resend.com/docs/dashboard/emails/idempotency-keys) for application 001 for 24 hours. A conflicting submission during that window shows a warning. A different browser or cleared storage can submit again after that window. There is no permanent shared decision record.
 
-1. Create a dedicated Supabase project. In SQL Editor open a new query, paste the entire contents of [001_decisions.sql](supabase/migrations/001_decisions.sql) and run once. Leave the public schema available through the Data API. Copy the project URL and server secret from the project Connect and [API Keys](https://supabase.com/docs/guides/getting-started/api-keys) settings. Never use a publishable or anon key here.
-2. In [Resend Domains](https://resend.com/domains) add your sending domain, publish the requested DNS records and wait for verification. Create a sending key in [API Keys](https://resend.com/api-keys). Fill in the sender and destination above.
-3. The server validates the choice and calls a PostgreSQL function. A locked counter allows six valid submissions per minute for reference 001. The primary key enforces a single decision. All three choices are final, including more time. Further submissions return the original result with HTTP 409. For a new application use a separate project.
-4. Only a new insert triggers one email request using a [Resend idempotency key](https://resend.com/docs/dashboard/emails/idempotency-keys). Check public.decisions for decided_at and provider_id. An ID means provider acceptance. Check Resend logs for actual delivery. On a timeout or missing ID, check those logs before manually following up. There is no automatic resend. A crash between save and notification can leave a saved response without an email.
+## Customize and run locally
 
-## Verify
+Edit app/content.ts for the letter, CV and outcomes. Set NEXT_PUBLIC_PARTNER_NAME and NEXT_PUBLIC_PORTRAIT for public display. Add a centered portrait to public and use a path such as /shainesh.jpg.
 
-Stop the development server first. With Microsoft Edge installed, run
+Use Node 22 and npm. Run npm.cmd ci, copy .env.example to .env.local if missing, fill in the email settings and run npm.cmd run dev. Open http://localhost:3000. Live email uses the same application key as production, so use a separate Resend account for live trials.
 
-```powershell
-npm.cmd run typecheck
-npm.cmd run build
-npm.cmd test
-```
-
-Tests start Next on loopback port 4177 and a local API on 4178. They run the migration in PGlite, simulate Supabase REST and Resend, exercise the three decisions and save ignored test screenshots. No cloud account needed. Use npm.cmd start after building for a production preview.
-
-## Publish and share
-
-1. Review git status. Keep personal content in a private repository if preferred. This checkout already points to shaineshnand/Application- on GitHub. From PowerShell run
-
-```powershell
-git add .gitignore .env.example app public supabase tests package.json package-lock.json next.config.ts tsconfig.json postcss.config.mjs README.md AGENTS.md
-git commit -m "Build romantic application and recruiter decision workflow"
-git push -u origin main
-```
-
-2. At [Vercel New Project](https://vercel.com/new), import the GitHub repository. Select Next.js, root directory ./ and Node 22.x. Add all seven variables from the table to Production. Use a separate production database. Keep production credentials out of preview deployments. Leave LOCAL_MAIL_TEST unset. Deploy and copy the production domain. Redeploy after changing variables.
-3. Open the production URL and check the decision dialog. Cancel without confirming to keep the application open. Share the plain production URL directly with your partner.
+Stop the development server before running npm.cmd test. Tests use Edge, ports 4177 and 4178, and a local mock email endpoint. No real email is sent. Run npm.cmd run typecheck and npm.cmd run build before deploying. Import the GitHub repository in Vercel using the Next.js defaults and root directory ./.

@@ -5,73 +5,15 @@ const reply = (body: object, status = 200) =>
     headers: { "Cache-Control": "private, no-store" },
   });
 const error = (error: string, status: number) => reply({ error }, status);
-function storageError() {
-  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY)
-    return error("Decision storage is not configured yet.", 503);
-}
-async function db(path: string, method = "GET", body?: object) {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  const res = await fetch(process.env.SUPABASE_URL + "/rest/v1/" + path, {
-    method,
-    headers: {
-      apikey: key,
-      ...(key.startsWith("sb_secret_")
-        ? {}
-        : { Authorization: "Bearer " + key }),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-    cache: "no-store",
-    signal: AbortSignal.timeout(7000),
-  });
-  if (!res.ok) throw Error("Database request failed");
-  return method === "PATCH" ? null : res.json();
-}
-export async function GET() {
-  const unavailable = storageError();
-  if (unavailable) return unavailable;
-  try {
-    const rows = await db("decisions?reference=eq.001&select=decision");
-    return reply({ decision: rows[0]?.decision ?? null });
-  } catch {
-    return error("Couldn’t check the application. Please reload.", 503);
-  }
-}
-async function notify(decision: Decision, timestamp: string) {
-  const { RESEND_API_KEY, EMAIL_FROM, NOTIFY_EMAIL } = process.env;
-  if (!RESEND_API_KEY || !EMAIL_FROM || !NOTIFY_EMAIL) throw Error();
-  const endpoint =
-    process.env.NODE_ENV === "development" &&
-    process.env.LOCAL_MAIL_TEST === "1"
-      ? "http://127.0.0.1:4178/emails"
-      : "https://api.resend.com/emails";
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + RESEND_API_KEY,
-      "Content-Type": "application/json",
-      "Idempotency-Key": "application-001-" + Date.parse(timestamp),
-    },
-    body: JSON.stringify({
-      from: EMAIL_FROM,
-      to: [NOTIFY_EMAIL],
-      subject: "Application 001 · " + choices[decision],
-      text: ["Application reference 001", choices[decision], timestamp].join(
-        "\n",
-      ),
-    }),
-    signal: AbortSignal.timeout(6500),
-  });
-  if (!res.ok) throw Error();
-  const { id } = await res.json();
-  if (!id) throw Error();
-  await db("decisions?reference=eq.001", "PATCH", { provider_id: id });
-}
+let windowStart = 0,
+  attempts = 0;
 export async function POST(req: Request) {
-  const unavailable = storageError();
-  if (unavailable) return unavailable;
+  const { RESEND_API_KEY, EMAIL_FROM, NOTIFY_EMAIL } = process.env;
+  if (!RESEND_API_KEY || !EMAIL_FROM || !NOTIFY_EMAIL)
+    return error("Email is not configured yet. Please let Shainesh know.", 503);
   if (
-    !req.headers.get("content-type")?.startsWith("application/json") ||
+    req.headers.get("content-type")?.split(";")[0].trim() !==
+      "application/json" ||
     Number(req.headers.get("content-length")) > 256
   )
     return error("Invalid request.", 400);
@@ -83,25 +25,50 @@ export async function POST(req: Request) {
     !Object.hasOwn(choices, data.decision)
   )
     return error("Invalid decision.", 400);
-  try {
-    const row = await db("rpc/submit_decision", "POST", {
-      choice: data.decision,
-    });
-    if (row.limited)
-      return error("Please wait one minute before trying again.", 429);
-    if (!row.fresh)
-      return reply({ decision: row.decision, existing: true }, 409);
-    try {
-      await notify(row.decision, row.decided_at);
-      return reply({ decision: row.decision, accepted: true });
-    } catch {
-      console.error("Application 001 saved. Check Resend and provider_id.");
-      return reply({ decision: row.decision, accepted: false });
-    }
-  } catch {
-    return error(
-      "Couldn’t confirm the save. Reload to check before trying again.",
-      503,
-    );
+  if (Date.now() - windowStart >= 60000) {
+    windowStart = Date.now();
+    attempts = 0;
   }
+  if (++attempts > 6)
+    return error("Please wait one minute before trying again.", 429);
+  const decision: Decision = data.decision;
+  const timestamp = new Date().toISOString();
+  const endpoint =
+    process.env.NODE_ENV === "development" &&
+    process.env.LOCAL_MAIL_TEST === "1"
+      ? "http://127.0.0.1:4178/emails"
+      : "https://api.resend.com/emails";
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + RESEND_API_KEY,
+        "Content-Type": "application/json",
+        "Idempotency-Key": "heart-application-001",
+      },
+      body: JSON.stringify({
+        from: EMAIL_FROM,
+        to: [NOTIFY_EMAIL],
+        subject: "Application 001 · " + choices[decision],
+        text: ["Application reference 001", choices[decision], timestamp].join(
+          "\n",
+        ),
+      }),
+      signal: AbortSignal.timeout(6500),
+    });
+    if (res.status === 409)
+      return error(
+        "A response for application 001 has already been submitted or is being processed. Please check with Shainesh.",
+        409,
+      );
+    if (res.ok && (await res.json()).id)
+      return reply({ decision, accepted: true });
+    console.error("Resend did not confirm application 001", res.status);
+  } catch {
+    console.error("Resend request failed for application 001");
+  }
+  return error(
+    "Email could not be confirmed. Please try again or contact Shainesh.",
+    502,
+  );
 }

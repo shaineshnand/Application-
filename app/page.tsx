@@ -85,13 +85,12 @@ export default function Home() {
   const [notice, setNotice] = useState("");
   const main = useRef<HTMLElement>(null);
   useEffect(() => {
-    fetch("/api/decision")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.decision) save(data.decision);
-        if (data.error) setNotice(data.error);
-      })
-      .catch(() => setNotice("Unable to check the saved decision."));
+    try {
+      const stored = localStorage.getItem("application-001");
+      if (stored && Object.hasOwn(results, stored)) save(stored as Decision);
+    } catch {
+      /* Storage may be disabled. */
+    }
   }, []);
   function go(n: number) {
     setPage(n);
